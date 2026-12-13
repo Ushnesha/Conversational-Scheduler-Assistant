@@ -153,11 +153,11 @@ class Agent:
             if self.pending:
                 reply = self.pending.summary
                 self.history.append({"role": "assistant", "content": reply})
-                return reply  
+                return reply
 
-            reply = "Sorry, I got a bit tangled up there. Could you say that again, maybe a little more specifically?"
-            self.history.append({"role": "assistant", "content": reply})
-            return reply
+        reply = "Sorry, I got a bit tangled up there. Could you say that again, maybe a little more specifically?"
+        self.history.append({"role": "assistant", "content": reply})
+        return reply
 
     def _run_tool(self, name, args):
         if isinstance(args, str):
