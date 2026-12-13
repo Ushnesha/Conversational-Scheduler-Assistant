@@ -67,4 +67,9 @@ def date_cheatsheet(today, days=14):
 
 
 def as_date(value):
-    return value if isinstance(value, date) else date.fromisoformat(value)
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"'{value}' is not a date. Use YYYY-MM-DD, e.g. 2026-12-17.") from None
