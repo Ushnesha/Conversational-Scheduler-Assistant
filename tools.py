@@ -117,6 +117,35 @@ class Toolbox:
             return {"status": "waiting_for_user_confirmation", "summary": out.summary}, out
         return out, None
 
+    def execute(self, action):
+        """Actually perform a confirmed action. Returns text for the chat."""
+        p = action.params
+        try:
+            if action.tool == "create_booking":
+                b = self.cal.create_booking(
+                    p["event_type_id"], p["start_utc"], p["name"], p["email"], self.tz, p.get("notes")
+                )
+                self.known[b["uid"]] = b
+                text = f"Booked: {p['label']}."
+                if b.get("meetingUrl"):
+                    text += f"\n\nVideo link: {b['meetingUrl']}"
+                return text
+
+            if action.tool == "cancel_booking":
+                self.cal.cancel_booking(p["uid"], p.get("reason"))
+                self.known.pop(p["uid"], None)
+                return f"Cancelled: {p['label']}."
+
+            if action.tool == "reschedule_booking":
+                b = self.cal.reschedule_booking(p["uid"], p["start_utc"], p.get("reason"))
+                self.known.pop(p["uid"], None)
+                self.known[b["uid"]] = b
+                return f"Moved: {p['label']}."
+        except CalError as e:
+            return f"cal.com didn't accept that: {e}"
+
+        return "I don't know how to do that."
+
     def _tool_get_event_types(self):
         return {
             "event_types": [
@@ -128,7 +157,6 @@ class Toolbox:
     def _tool_find_slots(self, event_type_id, date, part_of_day="any", after=None):
         self._event_type(event_type_id)
         day = tu.as_date(date)
-        # ask for a week so we can point to the next free day if this one is full
         by_day = self._slots(event_type_id, day, day + timedelta(days=7))
 
         todays = [s for s in by_day.get(day, []) if tu.in_window(s, part_of_day, after)]
@@ -180,6 +208,51 @@ class Toolbox:
                 for local, b in rows
             ],
         }
+
+    def _tool_create_booking(self, event_type_id, start, attendee_name, attendee_email, notes=None):
+        et = self._event_type(event_type_id)
+        if not attendee_name.strip():
+            raise ToolError("The guest's name is missing. Ask the user for it.")
+        if not EMAIL_RE.match(attendee_email.strip()):
+            raise ToolError(f"'{attendee_email}' doesn't look like an email address. Ask the user for it.")
+
+        when = tu.parse_local(start, self.tz)
+        self._check_free(event_type_id, when)
+
+        label = f"{et['title']} with {attendee_name} ({attendee_email}) on {tu.pretty(when)}"
+        return PendingAction(
+            "create_booking",
+            f"Book **{label}**?",
+            {
+                "event_type_id": event_type_id,
+                "start_utc": tu.to_utc_string(when),
+                "name": attendee_name.strip(),
+                "email": attendee_email.strip(),
+                "notes": notes,
+                "label": label,
+            },
+        )
+
+    def _tool_cancel_booking(self, uid, reason=None):
+        b = self._booking(uid)
+        label = self._describe(b)
+        return PendingAction("cancel_booking", f"Cancel **{label}**?", {"uid": uid, "reason": reason, "label": label})
+
+    def _tool_reschedule_booking(self, uid, new_start, reason=None):
+        b = self._booking(uid)
+        old = tu.to_local(b["start"], self.tz)
+        new = tu.parse_local(new_start, self.tz)
+        if new == old:
+            raise ToolError("That's the time the meeting already has. Ask the user for a different time.")
+        self._check_free(b["eventTypeId"], new)
+
+        who = ", ".join(a["name"] for a in b.get("attendees", [])) or b["title"]
+        label = f"meeting with {who} from {tu.pretty(old)} to {tu.pretty(new)}"
+        return PendingAction(
+            "reschedule_booking",
+            f"Move **{label}**?",
+            {"uid": uid, "start_utc": tu.to_utc_string(new), "reason": reason, "label": label},
+        )
     
     def event_types(self):
         if self._event_types is None:
@@ -200,3 +273,30 @@ class Toolbox:
                 local = tu.to_local(s["start"], self.tz)
                 by_day.setdefault(local.date(), []).append(local)
         return by_day
+
+    def _check_free(self, event_type_id, when):
+        free = self._slots(event_type_id, when.date(), when.date() + timedelta(days=1)).get(when.date(), [])
+        if when in free:
+            return
+        nearby = sorted(free, key=lambda s: abs((s - when).total_seconds()))[:4]
+        hint = ", ".join(tu.clock(s) for s in sorted(nearby)) if nearby else "none that day"
+        raise ToolError(
+            f"{tu.pretty(when)} is not free. Closest free times that day: {hint}. "
+            "Tell the user and offer those."
+        )
+
+    def _booking(self, uid):
+        if uid not in self.known:
+            # the model may be holding an old uid, or one it made up; refresh once
+            for b in self.cal.list_bookings(status="upcoming") or []:
+                self.known[b["uid"]] = b
+        if uid not in self.known:
+            raise ToolError(
+                f"I don't know a booking with uid '{uid}'. Call list_bookings and use a uid from its results."
+            )
+        return self.known[uid]
+
+    def _describe(self, b):
+        who = ", ".join(a["name"] for a in b.get("attendees", []))
+        when = tu.pretty(tu.to_local(b["start"], self.tz))
+        return f"meeting with {who} on {when}" if who else f"{b['title']} on {when}"
