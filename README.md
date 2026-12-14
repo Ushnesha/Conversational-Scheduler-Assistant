@@ -9,6 +9,10 @@ A chat assistant for a busy founder who manages their calendar on cal.com. Inste
 
 The assistant checks your calendar, finds free times, asks only for the details it's missing, and **asks you to confirm before it changes anything**.
 
+![Demo: list meetings, book, reschedule and cancel through chat](docs/demo.gif)
+
+*Demo, running locally with `qwen2.5:14b`: list this week's meetings, book an intro, move it, then cancel it. Each change waits for **Confirm**.*
+
 ## What it can do
 
 | | |
@@ -49,9 +53,10 @@ The assistant works with any **OpenAI-compatible** endpoint that supports tool c
 
 **Local, free option (Ollama):**
 ```bash
-ollama pull qwen2.5:7b
+ollama pull qwen2.5:14b     # recommended; qwen2.5:7b works but is less reliable at multi-step requests
 ollama serve
 ```
+Then set `LLM_MODEL=qwen2.5:14b` in `.env`.
 
 **Hosted option (e.g. OpenAI):** set `LLM_BASE_URL=https://api.openai.com/v1`, your key, and a model such as `gpt-4o-mini`. Larger models are noticeably more reliable at multi-step tool use.
 
@@ -82,6 +87,8 @@ python cli.py            # terminal chat (reply "yes"/"no" to confirm)
 
 - **Nothing changes without your OK.** The write tools (create, cancel, reschedule) don't call cal.com directly. Instead they check the request and return a *pending action* with a plain-English summary ("Move **meeting with Sam from Tue, Dec 15 · 2:00 PM to Tue, Dec 15 · 4:00 PM**?"). The change only happens when you click **Confirm** (or reply "yes" in the terminal).
 - **The model can't invent times or meetings.** Before a booking or reschedule becomes a pending action, the time is checked against cal.com's `/slots`. If the time isn't free, the model gets back the closest free times to offer instead. A meeting ID only works if it came from a recent `list_bookings` call.
+- **No acting on old information.** After any change, the model can't cancel or move another meeting until it has seen the current bookings. If it tries, it gets the fresh list back and has to choose again. This stops it acting on a meeting it remembers from earlier in the chat.
+- **No false "done".** If the model says something was booked, moved or cancelled when no change is waiting for confirmation, that reply is held back. The model is told to call the tool instead.
 - **Errors go back to the model.** Wrong arguments, unknown event types or a rejected time are returned to the LLM as plain-language errors, so it can fix the problem or ask you, instead of crashing.
 - **Relative dates are handled reliably.** The system prompt includes the current time in your cal.com time zone and a list of the next 14 dates with their weekdays. This means "Thursday" and "tomorrow" resolve correctly even with small models. All times shown and accepted are in your local time zone.
 - **Works with any model.** It uses the OpenAI-compatible API, removes `<think>` blocks from reasoning models, and also reads tool calls that some local servers return as `<tool_call>` text.

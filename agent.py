@@ -13,6 +13,13 @@ MAX_STEPS = 6
 MAX_HISTORY = 40
 
 YES = {"yes", "y", "yep", "yeah", "sure", "ok", "okay", "confirm", "do it", "go ahead", "yes please"}
+# "has been moved", "I've cancelled", "is now booked"... said without any change waiting for confirmation
+CLAIMS_CHANGE = re.compile(
+    r"\b(has been|have been|was|is now|i've|i have)\s+(successfully\s+)?"
+    r"(booked|moved|rescheduled|cancell?ed|scheduled)\b",
+    re.I,
+)
+
 NO = {"no", "n", "nope", "cancel", "never mind", "nevermind", "stop", "don't", "dont"}
 
 PROMPT = """You are a scheduling assistant for {name}, a busy founder who runs their day out of cal.com.
@@ -39,6 +46,7 @@ Cancelling or moving a meeting:
 3. To move it: call find_slots with the booking's event_type_id for the new day, then reschedule_booking.
 
 create_booking, cancel_booking and reschedule_booking do not run straight away: the user confirms with a button.
+Never say a meeting was booked, moved or cancelled. To change anything you must call the tool; the user then confirms.
 
 Style: short, warm and plain, like a good human assistant. Use a short list when there are several meetings or times.
 Write times like "Thu, Dec 17 · 2:00 PM". Never show uids, ids or JSON.
@@ -115,6 +123,7 @@ class Agent:
         )
 
     def _loop(self):
+        nudged = False
         for _ in range(MAX_STEPS):
             self._trim()
             resp = self.llm.chat.completions.create(
@@ -130,6 +139,16 @@ class Agent:
                 calls = _tool_calls_in_text(msg.content)
             if not calls:
                 reply = _clean(msg.content) or "Sorry, I didn't catch that. Could you say it another way?"
+                if CLAIMS_CHANGE.search(reply) and not nudged:
+                    # the model says it changed the calendar, but only a confirmed tool call can do that
+                    nudged = True
+                    self.history.append({"role": "assistant", "content": reply})
+                    self.history.append({
+                        "role": "user",
+                        "content": "(System note: nothing has changed yet. Call the right tool now "
+                                   "so I can confirm it. Don't say it is done.)",
+                    })
+                    continue
                 self.history.append({"role": "assistant", "content": reply})
                 return reply
 

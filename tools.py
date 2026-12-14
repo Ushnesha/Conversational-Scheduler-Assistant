@@ -6,6 +6,7 @@ validated and turned into a PendingAction that the user has to confirm.
 The model can't change the calendar on its own.
 """
 import inspect
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -93,6 +94,7 @@ class Toolbox:
         self.cal = cal
         self.tz = tz
         self.known = {}  # uid -> raw booking, filled whenever we list bookings
+        self.stale = False  # True after a change, until bookings are listed again
         self._event_types = None
 
     def run(self, name, args):
@@ -120,6 +122,9 @@ class Toolbox:
     def execute(self, action):
         """Actually perform a confirmed action. Returns text for the chat."""
         p = action.params
+        # the calendar is about to change: make the model look again before touching another booking
+        self.known = {}
+        self.stale = True
         try:
             if action.tool == "create_booking":
                 b = self.cal.create_booking(
@@ -178,6 +183,7 @@ class Toolbox:
         start = tu.as_date(date_from) if date_from else today
         end = tu.as_date(date_to) if date_to else (start if date_from else today + timedelta(days=13))
 
+        self.stale = False
         raw = list(self.cal.list_bookings(status="upcoming") or [])
         if start < today:
             raw += self.cal.list_bookings(status="past") or []
@@ -286,6 +292,14 @@ class Toolbox:
         )
 
     def _booking(self, uid):
+        if self.stale:
+            # the model may still hold uids from before the change; show it the calendar as it is now
+            current = self._tool_list_bookings(date_to=None)["bookings"]
+            raise ToolError(
+                "The calendar changed since you last listed bookings. Here they are now: "
+                + json.dumps(current)
+                + " Find the meeting the user means in this list and call the tool again with its uid."
+            )
         if uid not in self.known:
             # the model may be holding an old uid, or one it made up; refresh once
             for b in self.cal.list_bookings(status="upcoming") or []:
