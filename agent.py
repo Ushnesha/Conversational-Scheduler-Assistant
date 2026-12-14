@@ -19,6 +19,11 @@ CLAIMS_CHANGE = re.compile(
     r"(booked|moved|rescheduled|cancell?ed|scheduled)\b",
     re.I,
 )
+# the model copying the confirmation prompt ("Cancel **meeting ...**?") instead of calling the tool
+FAKE_CONFIRM = re.compile(
+    r"^(book|cancel|move)\s+\*\*.+\*\*\?\s*$|^\s*confirm:|\bconfirm the (booking|reschedul\w*|cancell?ation)\b",
+    re.I | re.M,
+)
 
 NO = {"no", "n", "nope", "cancel", "never mind", "nevermind", "stop", "don't", "dont"}
 
@@ -87,7 +92,8 @@ class Agent:
         text = text.strip()
         if self.pending:
             answer = text.lower().strip(" .!")
-            if answer in YES:
+            first = answer.split(",")[0].split()[0] if answer else ""
+            if answer in YES or (first in YES and not any(re.search(rf"\b{re.escape(w)}\b", answer) for w in NO)):
                 return self.confirm()
             if answer in NO:
                 return self.decline()
@@ -139,7 +145,7 @@ class Agent:
                 calls = _tool_calls_in_text(msg.content)
             if not calls:
                 reply = _clean(msg.content) or "Sorry, I didn't catch that. Could you say it another way?"
-                if CLAIMS_CHANGE.search(reply) and not nudged:
+                if (CLAIMS_CHANGE.search(reply) or FAKE_CONFIRM.search(reply)) and not nudged:
                     # the model says it changed the calendar, but only a confirmed tool call can do that
                     nudged = True
                     self.history.append({"role": "assistant", "content": reply})
