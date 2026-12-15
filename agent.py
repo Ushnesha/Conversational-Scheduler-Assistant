@@ -28,7 +28,8 @@ FAKE_CONFIRM = re.compile(
 NO = {"no", "n", "nope", "cancel", "never mind", "nevermind", "stop", "don't", "dont"}
 
 PROMPT = """You are a scheduling assistant for {name}, a busy founder who runs their day out of cal.com.
-Right now it is {now} ({tz}). Every time you see or say is in {tz}.
+Today is {today} ({tz}). Every time you see or say is in {tz}.
+Each user message ends with the current time in [brackets]; use it for "later today", "this afternoon" etc.
 
 Dates for the next two weeks:
 {dates}
@@ -100,7 +101,10 @@ class Agent:
             # they moved on without answering; drop the pending change
             self._drop_pending("The user didn't confirm and asked something else instead.")
 
-        self.history.append({"role": "user", "content": text})
+        # the clock goes in the message, not the system prompt: a system prompt that changes
+        # every minute stops the local model from reusing its cached work on the prompt
+        now = tu.now_in(self.tz)
+        self.history.append({"role": "user", "content": f"{text}\n\n[{now:%A} {tu.pretty(now)}]"})
         return self._loop()
 
     def confirm(self):
@@ -123,7 +127,7 @@ class Agent:
         now = tu.now_in(self.tz)
         return PROMPT.format(
             name=self.user_name,
-            now=f"{now:%A} {tu.pretty(now)}",
+            today=f"{now:%A, %B} {now.day}, {now.year}",
             tz=self.tz,
             dates=tu.date_cheatsheet(now.date()),
         )

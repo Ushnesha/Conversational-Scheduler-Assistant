@@ -22,7 +22,23 @@ class CalClient:
 
     def _request(self, method, path, version, **kwargs):
         headers = {"cal-api-version": version}
-        resp = self.session.request(method, BASE_URL + path, headers=headers, timeout=15, **kwargs)
+        # reads are safe to repeat, so retry once; never retry a write (it may have gone through)
+        attempts = 2 if method == "GET" else 1
+        for attempt in range(attempts):
+            try:
+                resp = self.session.request(
+                    method, BASE_URL + path, headers=headers, timeout=(10, 30), **kwargs
+                )
+                break
+            except requests.RequestException as e:
+                if attempt + 1 < attempts:
+                    continue
+                if method == "GET":
+                    raise CalError("cal.com is slow or unreachable right now. Please try again in a moment.") from e
+                raise CalError(
+                    "cal.com didn't answer in time, so I can't tell if the change went through. "
+                    "Check the calendar before trying again."
+                ) from e
 
         try:
             body = resp.json()
